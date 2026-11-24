@@ -74,20 +74,27 @@ class AuthenticaService(models.AbstractModel):
         # Strip all formatting characters (spaces, dashes, parens)
         cleaned = re.sub(r'[\s\-\(\)\.]+', '', str(phone).strip())
 
-        # Normalize prefixes
-        if cleaned.startswith('00966'):
+        # Normalize prefixes (Saudi local shortcuts + general international E.164)
+        if cleaned.startswith('00'):
             cleaned = '+' + cleaned[2:]
-        elif cleaned.startswith('966'):
+        elif cleaned.startswith('966') and len(cleaned) == 12:
             cleaned = '+' + cleaned
         elif cleaned.startswith('05') and len(cleaned) == 10:
             cleaned = '+966' + cleaned[1:]
         elif cleaned.startswith('5') and len(cleaned) == 9:
             cleaned = '+966' + cleaned
+        elif not cleaned.startswith('+') and cleaned.isdigit() and len(cleaned) >= 10:
+            cleaned = '+' + cleaned
 
-        # Validate strictly against Saudi mobile pattern (+9665XXXXXXXX)
-        if not re.match(r'^\+9665\d{8}$', cleaned):
+        # Validate against Saudi (+9665XXXXXXXX) or valid international E.164 mobile (+CCXXXXXXXX)
+        if cleaned.startswith('+966'):
+            if not re.match(r'^\+9665\d{8}$', cleaned):
+                raise ValidationError(
+                    _('Invalid Saudi mobile phone number (%s). Must be a valid mobile starting with 05.') % phone
+                )
+        elif not re.match(r'^\+[1-9]\d{7,14}$', cleaned):
             raise ValidationError(
-                _('Invalid Saudi mobile phone number (%s). Must be a valid mobile starting with 05.') % phone
+                _('Invalid international mobile phone number (%s).') % phone
             )
 
         return cleaned

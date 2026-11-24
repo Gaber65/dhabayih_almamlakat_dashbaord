@@ -69,6 +69,7 @@ class AuthController(BaseApiController):
             data = self._get_request_data()
             identifier = data.get("phone") or data.get("email") or data.get("identifier")
             channel = data.get("channel")
+            name = data.get("name") or data.get("full_name")
 
             if not identifier:
                 return ResponseBuilder.http_bad_request(
@@ -78,7 +79,7 @@ class AuthController(BaseApiController):
             result = (
                 request.env["jabin.auth.registration.service"]
                 .sudo()
-                .initiate_registration(identifier, channel=channel)
+                .initiate_registration(identifier, channel=channel, name=name)
             )
 
             return ResponseBuilder.http_success(
@@ -510,9 +511,11 @@ class AuthController(BaseApiController):
             # generate_tokens automatically issues & registers new refresh token in DB
             tokens_data = request.env["jabin.auth.token.service"].sudo().generate_tokens(user)
 
-            if hasattr(request.env['jabin.security.audit.service'].sudo(), 'log_token_refresh'):
+            if 'jabin.security.audit.service' in request.env:
                 try:
-                    request.env['jabin.security.audit.service'].sudo().log_token_refresh(user.id)
+                    audit_svc = request.env['jabin.security.audit.service'].sudo()
+                    if hasattr(audit_svc, 'log_token_refresh'):
+                        audit_svc.log_token_refresh(user.id)
                 except Exception:
                     pass
 

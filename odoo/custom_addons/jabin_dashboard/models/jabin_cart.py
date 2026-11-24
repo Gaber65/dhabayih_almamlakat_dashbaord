@@ -463,7 +463,7 @@ class JabinCart(models.Model):
             'branch_id': self.branch_id.id if self.branch_id else None,
             'branch_name': self.branch_id.name if self.branch_id else None,
             'currency_id': self.currency_id.id if self.currency_id else None,
-            'currency_symbol': self.currency_id.symbol if self.currency_id else None,
+            'currency_symbol': 'ر.س',
             'lines': self.line_ids.get_summary_lines()
         }
 

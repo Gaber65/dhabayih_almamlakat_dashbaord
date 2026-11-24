@@ -848,11 +848,21 @@ class ProductController(BaseApiController):
                             "price": float(s.get("price", 0.0)),
                             "calories": int(s.get("calories") or 243),
                             "sequence": int(s.get("sequence") or ((idx + 1) * 10)),
-                            "portion_type": str(s.get("portion_type") or "full").lower().strip(),
                             "weight_range": str(s.get("weight_range") or "").strip(),
                             "is_default": bool(s.get("is_default", False)),
                             "active": bool(s.get("active", True) if "active" in s else s.get("is_active", True)),
                         }
+                        incoming_pt = str(s.get("portion_type") or "").lower().strip()
+                        if incoming_pt in ("full", "half", "quarter"):
+                            size_vals["portion_type"] = incoming_pt
+                        elif not size_id:
+                            sname = size_vals["name"]
+                            if sname.startswith("نصف") or "نصف " in sname:
+                                size_vals["portion_type"] = "half"
+                            elif sname.startswith("ربع") or "ربع " in sname:
+                                size_vals["portion_type"] = "quarter"
+                            else:
+                                size_vals["portion_type"] = "full"
                         if s.get("min_weight") is not None:
                             try:
                                 size_vals["min_weight"] = float(s["min_weight"])

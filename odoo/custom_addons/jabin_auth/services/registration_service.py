@@ -12,17 +12,10 @@ class RegistrationService(models.AbstractModel):
     _description = 'Registration Service'
 
     @api.model
-    def initiate_registration(self, identifier: str, channel: Optional[str] = None) -> dict:
+    def initiate_registration(self, identifier: str, channel: Optional[str] = None, name: Optional[str] = None) -> dict:
         """
         Step 1: Initiate registration by email or phone.
         Creates a pending user or regenerates OTP for existing pending user.
-
-        Args:
-            identifier: User's email address or Saudi phone number
-            channel: 'sms' or 'email' (auto-detected if None)
-
-        Returns:
-            dict: Contains expires_in seconds and channel info
         """
         User = self.env['res.users']
         OTPService = self.env['jabin.otp.service']
@@ -32,6 +25,7 @@ class RegistrationService(models.AbstractModel):
             raise ValidationError(_("Email or phone number is required."))
 
         identifier = str(identifier).strip()
+        provided_name = str(name).strip() if name and str(name).strip() else None
         is_phone = channel == 'sms' or (channel is None and '@' not in identifier)
 
         if is_phone:
@@ -41,7 +35,7 @@ class RegistrationService(models.AbstractModel):
             login_val = normalized_identifier
             email_val = False
             phone_val = normalized_identifier
-            name_val = f"عميل {normalized_identifier[-4:]}"
+            name_val = provided_name or f"عميل {normalized_identifier[-4:]}"
             msg = _("Verification code sent via SMS to your phone.")
         else:
             channel = 'email'
@@ -52,7 +46,7 @@ class RegistrationService(models.AbstractModel):
             login_val = normalized_identifier
             email_val = normalized_identifier
             phone_val = False
-            name_val = normalized_identifier.split('@')[0]
+            name_val = provided_name or normalized_identifier.split('@')[0]
             msg = _("Verification code sent to your email.")
 
         # Rule: If ACTIVE -> 409 Conflict
@@ -60,8 +54,13 @@ class RegistrationService(models.AbstractModel):
             _logger.audit('REGISTER_FAILED', f'Identifier already active: {normalized_identifier}')
             raise ValidationError(_("Account already registered. Please login."))
 
-        # Rule: If PENDING -> Regenerate OTP
+        # Rule: If PENDING -> Regenerate OTP (and update name if provided)
         if user and user.status == 'pending':
+            if provided_name:
+                try:
+                    user.sudo().write({'name': provided_name})
+                except Exception:
+                    pass
             _logger.audit('REGISTER_RESEND', f'Registration OTP resent to {normalized_identifier}')
             OTPService.invalidate_existing_otps(normalized_identifier, 'register')
 
