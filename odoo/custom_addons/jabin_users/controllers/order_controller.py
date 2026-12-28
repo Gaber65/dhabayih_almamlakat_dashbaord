@@ -81,6 +81,7 @@ class OrderController(BaseApiController):
             redeem_points = data.get("redeem_points")
             slaughter_date = data.get("slaughter_date") or data.get("delivery_date")
             slaughter_time = data.get("slaughter_time") or data.get("delivery_time_slot") or data.get("delivery_slot")
+            contact_phone = data.get("contact_phone") or data.get("phone")
 
             order = CheckoutService.process_checkout(
                 request.env,
@@ -94,6 +95,7 @@ class OrderController(BaseApiController):
                 redeem_points=redeem_points,
                 slaughter_date=slaughter_date,
                 slaughter_time=slaughter_time,
+                contact_phone=contact_phone,
             )
 
             from ..services.moyasar_service import MoyasarService
@@ -171,18 +173,18 @@ class OrderController(BaseApiController):
                     "city": address_obj.city,
                 }
 
-            # 3. Payment Methods (strictly Moyasar and COD allowlist)
+            # 3. Payment Methods (Moyasar, Wallet, and COD)
             payment_methods = []
             pm_records = request.env["jabin.payment.method"].sudo().search([
                 ("active", "=", True),
-                ("code", "in", ("moyasar", "cod")),
+                ("code", "in", ("moyasar", "cod", "wallet")),
             ], order="id")
             for pm in pm_records:
                 payment_methods.append({
                     "id": pm.id,
                     "code": pm.code,
                     "name": pm.name,
-                    "provider": "moyasar" if pm.code != "cod" and pm.payment_type in ("card", "wallet") else pm.provider,
+                    "provider": "wallet" if pm.code == "wallet" else ("moyasar" if pm.code != "cod" and pm.payment_type in ("card", "wallet") else pm.provider),
                 })
 
             # 4. Order Summary (cart.subtotal is already net of line discounts and includes cutting/packaging fees)
@@ -615,7 +617,7 @@ class OrderController(BaseApiController):
             company_vat = request.env.company.vat or "310198765400003"
             company_raw = request.env.company.name or ""
             company_name = "ذبائح المملكة" if (not company_raw or "YourCompany" in company_raw or "My Company" in company_raw) else company_raw
-            support_phone = request.env['ir.config_parameter'].sudo().get_param('jabin.support_phone', '920000000')
+            support_phone = request.env['ir.config_parameter'].sudo().get_param('jabin.support_phone', '0568741660')
 
             subtotal_val = round(float(getattr(order, "subtotal", 0.0) or 0.0), 2)
             tax_val = round(float(getattr(order, "tax_amount", 0.0) or 0.0), 2)
@@ -762,12 +764,7 @@ class OrderController(BaseApiController):
                 order_vals["payment_status"] = "pending"
                 
             order.write(order_vals)
-            
-            if "jabin.notification.service" in request.env and payment_method_code == "cod":
-                try:
-                    request.env["jabin.notification.service"].send_order_status_changed(request.env, order, "confirmed")
-                except Exception:
-                    pass
+            # Note: JabinOrder.write() automatically dispatches send_order_status_changed on state change.
 
             ctx.set_body(ResponseBuilder.success(data={
                 "order_id": order.id,
@@ -825,6 +822,8 @@ class OrderController(BaseApiController):
 
                 # Handle side effects
                 if new_state == "delivered":
+                    if order.payment_status in ("pending", "authorized"):
+                        order.write({"payment_status": "paid"})
                     order.customer_id.log_activity("order_delivered", related_record=f"jabin.order,{order.id}")
                     if "jabin.loyalty.service" in request.env:
                         request.env["jabin.loyalty.service"].award_earned_points(request.env, order.id)
@@ -845,11 +844,7 @@ class OrderController(BaseApiController):
                     if "jabin.loyalty.service" in request.env:
                         request.env["jabin.loyalty.service"].reverse_order_points(request.env, order.id)
 
-                if "jabin.notification.service" in request.env:
-                    try:
-                        request.env["jabin.notification.service"].send_order_status_changed(request.env, order, new_state)
-                    except Exception:
-                        pass
+                # Note: JabinOrder.write() automatically dispatches send_order_status_changed on state change.
 
             lines = []
             for l in order.order_line_ids:

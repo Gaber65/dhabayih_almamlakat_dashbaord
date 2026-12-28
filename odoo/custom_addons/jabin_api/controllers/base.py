@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import contextlib
 import json as _stdlib_json
@@ -134,12 +134,12 @@ class BaseApiController(http.Controller):
         ],
         type="http",
         auth="public",
-        methods=["GET"],
+        methods=["GET", "HEAD"],
         csrf=False,
         cors="*",
     )
     def get_public_image(self, model: str, record_id: int, field_name: str = "image", **kwargs):
-        """Serve binary images/media with sudo() so public API and mobile clients can view images without session restrictions."""
+        """Serve binary images/videos with full HTTP Byte-Range (206) support for iOS AVPlayer & web."""
         try:
             if model not in request.env:
                 return Response("Model not found", status=404)
@@ -156,33 +156,85 @@ class BaseApiController(http.Controller):
                 return Response("No image content", status=404)
 
             if isinstance(raw_val, (bytes, bytearray)):
-                image_data = base64.b64decode(raw_val)
+                media_data = base64.b64decode(raw_val)
             elif isinstance(raw_val, str):
-                image_data = base64.b64decode(raw_val.encode("utf-8"))
+                media_data = base64.b64decode(raw_val.encode("utf-8"))
             else:
                 return Response("Invalid content", status=404)
 
-            if not image_data:
+            if not media_data:
                 return Response("Empty image", status=404)
 
+            total_len = len(media_data)
             mimetype = "image/jpeg"
-            if image_data.startswith(b"\x89PNG\r\n\x1a\n"):
+            ext = "jpg"
+            if media_data.startswith(b"\x89PNG\r\n\x1a\n"):
                 mimetype = "image/png"
-            elif image_data.startswith(b"GIF8"):
+                ext = "png"
+            elif media_data.startswith(b"GIF8"):
                 mimetype = "image/gif"
-            elif image_data.startswith(b"RIFF") and image_data[8:12] == b"WEBP":
+                ext = "gif"
+            elif media_data.startswith(b"RIFF") and media_data[8:12] == b"WEBP":
                 mimetype = "image/webp"
-            elif image_data.startswith(b"\xff\xd8\xff"):
+                ext = "webp"
+            elif media_data.startswith(b"\xff\xd8\xff"):
                 mimetype = "image/jpeg"
-            elif field_name == "video" or image_data.startswith(b"\x00\x00\x00") or b"ftyp" in image_data[:32]:
-                mimetype = "video/mp4"
+                ext = "jpg"
+            elif field_name == "video" or media_data.startswith(b"\x00\x00\x00") or b"ftyp" in media_data[:32]:
+                if b"ftypqt" in media_data[:32]:
+                    mimetype = "video/quicktime"
+                    ext = "mov"
+                else:
+                    mimetype = "video/mp4"
+                    ext = "mp4"
 
-            headers = [
+            base_headers = [
                 ("Content-Type", mimetype),
-                ("Content-Length", str(len(image_data))),
+                ("Accept-Ranges", "bytes"),
                 ("Cache-Control", "public, max-age=300, must-revalidate"),
+                ("Content-Disposition", f'inline; filename="media_{record_id}.{ext}"'),
             ]
-            return Response(image_data, status=200, headers=headers)
+
+            if request.httprequest.method == "HEAD":
+                return Response(
+                    b"",
+                    status=200,
+                    headers=base_headers + [("Content-Length", str(total_len))],
+                )
+
+            range_header = request.httprequest.headers.get("Range")
+            if range_header and range_header.strip().lower().startswith("bytes="):
+                try:
+                    range_spec = range_header.strip()[6:].split(",")[0].strip()
+                    start_s, end_s = range_spec.split("-", 1)
+                    if start_s == "":
+                        # Suffix range: bytes=-500
+                        suffix_len = int(end_s)
+                        start = max(0, total_len - suffix_len)
+                        end = total_len - 1
+                    else:
+                        start = int(start_s)
+                        end = int(end_s) if end_s else total_len - 1
+
+                    if start >= total_len or start > end or start < 0:
+                        return Response(
+                            b"",
+                            status=416,
+                            headers=[("Content-Range", f"bytes */{total_len}")],
+                        )
+
+                    end = min(end, total_len - 1)
+                    chunk = media_data[start : end + 1]
+                    headers = base_headers + [
+                        ("Content-Range", f"bytes {start}-{end}/{total_len}"),
+                        ("Content-Length", str(len(chunk))),
+                    ]
+                    return Response(chunk, status=206, headers=headers)
+                except Exception:
+                    pass
+
+            headers = base_headers + [("Content-Length", str(total_len))]
+            return Response(media_data, status=200, headers=headers)
         except Exception:
             return Response("Error loading image", status=500)
 

@@ -46,20 +46,20 @@ class CartService:
         return cart
 
     @staticmethod
-    def remove_product(env, customer_id, product_id, size_id=None):
-        """Remove a product from the customer's active cart."""
+    def remove_product(env, customer_id, product_id, size_id=None, line_id=None):
+        """Remove a product or specific cart line from the customer's active cart."""
         cart = CartService.get_or_create_active_cart(env, customer_id)
-        cart.remove_product(product_id, size_id=size_id)
+        cart.remove_product(product_id, size_id=size_id, line_id=line_id)
         return cart
 
     @staticmethod
-    def update_quantity(env, customer_id, product_id, quantity, cutting_option_id=None, packaging_ids=None, excluded_part_ids=None, notes=None, size_id=None):
+    def update_quantity(env, customer_id, product_id, quantity, cutting_option_id=None, packaging_ids=None, excluded_part_ids=None, notes=None, size_id=None, line_id=None):
         """Update a product's quantity and customization options in the customer's active cart."""
         CartValidator.validate_update_quantity({'product_id': product_id, 'quantity': quantity})
         CartValidator.validate_options(env, product_id, cutting_option_id, packaging_ids, excluded_part_ids)
         CartValidator.validate_stock(env, product_id, float(quantity), 0.0)
         cart = CartService.get_or_create_active_cart(env, customer_id)
-        cart.update_quantity(product_id, quantity, cutting_option_id, packaging_ids, excluded_part_ids, notes, size_id=size_id)
+        cart.update_quantity(product_id, quantity, cutting_option_id, packaging_ids, excluded_part_ids, notes, size_id=size_id, line_id=line_id)
         return cart
 
     @staticmethod

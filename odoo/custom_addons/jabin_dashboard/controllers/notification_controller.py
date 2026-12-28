@@ -41,7 +41,9 @@ def _get_auth_user_id() -> Optional[int]:
 
 
 def _parse_request_data() -> Dict[str, Any]:
-    """Parse request JSON payload."""
+    """Parse request JSON payload or multipart/form-data fields."""
+    if request.httprequest.form:
+        return dict(request.httprequest.form)
     raw = request.httprequest.data
     if raw:
         try:
@@ -288,8 +290,43 @@ class NotificationController(BaseApiController):
             body = str(data.get("body", "")).strip()
             notification_type = data.get("type", "offer")
             deep_link = data.get("deep_link")
+            priority = data.get("priority", "normal")
+            action_label = str(data.get("action_label") or "").strip()
             payload_data = data.get("data")
-            image_url = data.get("image_url")
+            if isinstance(payload_data, str):
+                try:
+                    payload_data = json.loads(payload_data)
+                except Exception:
+                    payload_data = {}
+            payload_data = dict(payload_data) if isinstance(payload_data, dict) else {}
+
+            import base64 as _b64
+            base_host = request.httprequest.host_url.rstrip("/")
+
+            def _save_notif_file(field_name: str, fallback_url: str) -> str:
+                fs = request.httprequest.files.get(field_name)
+                if fs and getattr(fs, "filename", None):
+                    raw_bytes = fs.read()
+                    if raw_bytes:
+                        att = request.env["ir.attachment"].sudo().create({
+                            "name": fs.filename,
+                            "datas": _b64.b64encode(raw_bytes).decode("ascii"),
+                            "mimetype": fs.mimetype or "image/jpeg",
+                            "public": True,
+                        })
+                        return f"{base_host}/web/image/{att.id}"
+                return (fallback_url or "").strip()
+
+            image_url = _save_notif_file("image", str(data.get("image_url") or ""))
+            icon_url = _save_notif_file("icon", str(data.get("icon_url") or ""))
+            if icon_url:
+                payload_data["icon_url"] = icon_url
+            if action_label:
+                payload_data["action_label"] = action_label
+            if priority:
+                payload_data["priority"] = str(priority)
+            if image_url:
+                payload_data["image_url"] = image_url
 
             result = request.env['jabin.notification.service'].sudo().broadcast(
                 request.env,
@@ -299,7 +336,7 @@ class NotificationController(BaseApiController):
                 notification_type=notification_type,
                 deep_link=deep_link,
                 data=payload_data,
-                image_url=image_url
+                image_url=image_url or None
             )
             ctx.set_body(ResponseBuilder.success(data=result, message="Broadcast push notification sent successfully."))
         return ctx.response

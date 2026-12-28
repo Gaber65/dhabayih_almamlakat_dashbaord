@@ -146,12 +146,7 @@ class JabinCustomerService(models.AbstractModel):
             if "jabin.loyalty.service" in self.env:
                 self.env["jabin.loyalty.service"].reverse_order_points(self.env, order.id)
 
-        if "jabin.notification.service" in self.env:
-            try:
-                self.env["jabin.notification.service"].send_order_status_changed(self.env, order, new_state)
-            except Exception:
-                pass
-
+        # Note: JabinOrder.write() automatically dispatches send_order_status_changed on state change.
         return True
 
 

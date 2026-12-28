@@ -90,7 +90,6 @@ class JabinOrder(models.Model):
     @api.depends(
         'order_line_ids.price_subtotal',
         'order_line_ids.discount_amount',
-        'tax_amount',
         'coupon_id',
         'coupon_id.discount_type',
         'coupon_id.discount_value',
@@ -103,7 +102,7 @@ class JabinOrder(models.Model):
     def _compute_totals(self):
         for order in self:
             lines = order.order_line_ids
-            # Note: line.price_subtotal is already net of line.discount_amount and includes cutting/packaging fees
+            # Prices are VAT-inclusive (15% ZATCA Saudi standard).
             subtotal = sum(lines.mapped('price_subtotal'))
             coupon_discount = order._calculate_coupon_discount(subtotal)
 
@@ -115,11 +114,16 @@ class JabinOrder(models.Model):
                 loyalty_discount = min(loyalty_discount, max(0.0, subtotal - coupon_discount))
 
             total_discount = coupon_discount + loyalty_discount
+            grand_total = round(max(0.0, subtotal - total_discount), 2)
+            subtotal_excl_vat = round(grand_total / 1.15, 2) if grand_total > 0 else 0.0
+            vat_amount = round(grand_total - subtotal_excl_vat, 2)
+
             order.loyalty_discount_amount = round(loyalty_discount, 2)
             order.subtotal = round(subtotal, 2)
             order.discount_amount = round(total_discount, 2)
-            order.total_after_discount = round(max(0.0, subtotal - total_discount), 2)
-            order.total = round(order.total_after_discount + (order.tax_amount or 0.0), 2)
+            order.total_after_discount = grand_total
+            order.tax_amount = vat_amount
+            order.total = grand_total
 
     def _calculate_coupon_discount(self, subtotal: float = 0.0) -> float:
         """Calculate discount amount for the applied coupon based on order lines."""

@@ -23,7 +23,12 @@ class ResUsers(models.Model):
         string='Checked Out Carts'
     )
 
-    # --- Loyalty Wallet Fields ---
+    # --- Wallet & Loyalty Fields ---
+    wallet_balance = fields.Float(
+        string='Wallet Balance (SAR)',
+        default=0.0,
+        help='Cash balance in customer wallet available for direct order payments.'
+    )
     loyalty_points = fields.Integer(
         string='Loyalty Points Balance',
         default=0,

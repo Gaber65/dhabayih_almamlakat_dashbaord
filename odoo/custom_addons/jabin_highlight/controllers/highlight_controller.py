@@ -76,7 +76,7 @@ class HighlightController(BaseApiController):
         "/api/v1/highlights",
         type="http",
         auth="public",
-        methods=["POST"],
+        methods=["POST", "OPTIONS"],
         csrf=False,
         cors="*",
     )
@@ -90,6 +90,16 @@ class HighlightController(BaseApiController):
         Returns:
             201 Created + serialised highlight data.
         """
+        if request.httprequest.method == "OPTIONS":
+            return request.make_response(
+                "",
+                headers=[
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"),
+                    ("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept-Language"),
+                ],
+            )
+
         # Require authentication for data modification
         denied = require_token()
         if denied:
@@ -273,7 +283,7 @@ class HighlightController(BaseApiController):
         "/api/v1/highlights/<int:highlight_id>",
         type="http",
         auth="public",
-        methods=["DELETE"],
+        methods=["DELETE", "OPTIONS"],
         csrf=False,
         cors="*",
     )
@@ -291,6 +301,16 @@ class HighlightController(BaseApiController):
             403 if the caller is not the owner or an admin.
             404 if the highlight does not exist.
         """
+        if request.httprequest.method == "OPTIONS":
+            return request.make_response(
+                "",
+                headers=[
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"),
+                    ("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept-Language"),
+                ],
+            )
+
         # Require authentication for data modification
         denied = require_token()
         if denied:

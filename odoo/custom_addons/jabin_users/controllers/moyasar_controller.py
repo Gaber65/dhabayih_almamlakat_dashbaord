@@ -73,6 +73,7 @@ class MoyasarController(BaseApiController):
         [
             "/api/v1/payments/moyasar/verify",
             "/api/v1/payments/verify",
+            "/api/v1/payment/verify",
         ],
         type="http",
         auth="public",

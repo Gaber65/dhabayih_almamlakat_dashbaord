@@ -33,19 +33,42 @@ class MoyasarService:
             or 'live'
         ).strip().lower()
 
-        raw_pk = (
-            os.environ.get('MOYASAR_PUBLISHABLE_KEY')
-            or params.get_param('moyasar.publishable_key', '')
-            or (params.get_param('moyasar.live_pk', '') if env_mode == 'live' else params.get_param('moyasar.test_pk', ''))
-            or ''
-        ).strip()
+        if env_mode == 'test':
+            raw_pk = (
+                os.environ.get('MOYASAR_TEST_PUBLISHABLE_KEY')
+                or params.get_param('moyasar.test_pk', '')
+                or (
+                    params.get_param('moyasar.publishable_key', '')
+                    if (params.get_param('moyasar.publishable_key', '') or '').strip().startswith('pk_test_')
+                    else ''
+                )
+                or ''
+            ).strip()
 
-        raw_sk = (
-            os.environ.get('MOYASAR_SECRET_KEY')
-            or params.get_param('moyasar.secret_key', '')
-            or (params.get_param('moyasar.live_sk', '') if env_mode == 'live' else params.get_param('moyasar.test_sk', ''))
-            or ''
-        ).strip()
+            raw_sk = (
+                os.environ.get('MOYASAR_TEST_SECRET_KEY')
+                or params.get_param('moyasar.test_sk', '')
+                or (
+                    params.get_param('moyasar.secret_key', '')
+                    if (params.get_param('moyasar.secret_key', '') or '').strip().startswith('sk_test_')
+                    else ''
+                )
+                or ''
+            ).strip()
+        else:
+            raw_pk = (
+                os.environ.get('MOYASAR_PUBLISHABLE_KEY')
+                or params.get_param('moyasar.live_pk', '')
+                or params.get_param('moyasar.publishable_key', '')
+                or ''
+            ).strip()
+
+            raw_sk = (
+                os.environ.get('MOYASAR_SECRET_KEY')
+                or params.get_param('moyasar.live_sk', '')
+                or params.get_param('moyasar.secret_key', '')
+                or ''
+            ).strip()
 
         # Clean up legacy seeded placeholder strings if present in DB
         if raw_pk in ('dummy_public_key_placeholder', 'your_publishable_key'):

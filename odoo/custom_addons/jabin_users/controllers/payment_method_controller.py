@@ -63,37 +63,62 @@ class PaymentMethodController(BaseApiController):
             if cod_record and not cod_record.active:
                 cod_record.write({"active": True})
 
-            # Ensure any legacy / unsupported payment method record is deactivated (strictly Moyasar and COD allowed)
+            # Ensure Wallet payment method exists and is active
+            wallet_record = Model.with_context(active_test=False).search([("code", "=", "wallet")], limit=1)
+            if not wallet_record:
+                wallet_record = Model.create({
+                    "name": "الدفع من رصيد المحفظة",
+                    "code": "wallet",
+                    "payment_type": "wallet",
+                    "provider": "manual",
+                    "active": True,
+                    "description": "الدفع الفوري باستخدام رصيد محفظتك في ذبائح المملكة",
+                })
+            elif not wallet_record.active:
+                wallet_record.write({"active": True})
+
+            # Ensure any legacy / unsupported payment method record is deactivated
             unsupported = Model.search([
-                ("code", "not in", ("moyasar", "cod")),
+                ("code", "not in", ("moyasar", "cod", "wallet")),
             ])
             if unsupported:
                 unsupported.write({"active": False})
 
             if all_param and str(all_param).lower() in ("true", "1", "yes"):
                 methods = Model.with_context(active_test=False).search([
-                    ("code", "in", ("moyasar", "cod")),
+                    ("code", "in", ("moyasar", "cod", "wallet")),
                 ], order="name")
             else:
                 methods = Model.search([
                     ("active", "=", True),
-                    ("code", "in", ("moyasar", "cod")),
+                    ("code", "in", ("moyasar", "cod", "wallet")),
                 ], order="name")
 
+            moyasar_cfg = MoyasarService._get_config(request.env)
             res = []
             for m in methods:
-                res.append({
+                if m.code == "wallet":
+                    resolved_provider = "wallet"
+                elif m.payment_type in ("card", "wallet") and m.code != "cod":
+                    resolved_provider = "moyasar"
+                else:
+                    resolved_provider = m.provider
+                item = {
                     "id": m.id,
                     "name": m.name,
                     "code": m.code,
                     "payment_type": m.payment_type,
-                    "provider": "moyasar" if m.payment_type in ("card", "wallet") and m.code != "cod" else m.provider,
+                    "provider": resolved_provider,
                     "is_installment": m.is_installment,
                     "max_installments": m.max_installments,
                     "description": m.description or "",
                     "active": m.active,
                     "is_active": m.active,
-                })
+                }
+                if resolved_provider == "moyasar":
+                    item["publishable_key"] = moyasar_cfg.get("publishable_key", "")
+                    item["environment"] = moyasar_cfg.get("env_mode", "live")
+                res.append(item)
             ctx.set_body(ResponseBuilder.success(data=res, message=_("Payment methods retrieved successfully.")))
         return ctx.response
 
@@ -324,44 +349,5 @@ class PaymentMethodController(BaseApiController):
                 message=_("Payment transactions retrieved successfully.")
             ))
         return ctx.response
-
-    @http.route(
-        "/api/v1/payment/verify",
-        type="http",
-        auth="public",
-        methods=["POST"],
-        csrf=False,
-        cors="*",
-    )
-    def verify_payment(self, **kwargs):
-        """Verify payment with Moyasar gateway and update order status."""
-        denied = require_token()
-        if denied:
-            return denied
-
-        with self.handle() as ctx:
-            data = _parse_json_body()
-            order_id = data.get("order_id")
-            payment_id = data.get("payment_id") or data.get("paymentId") or data.get("id")
-
-            if not payment_id:
-                raise ValidationError(_("معرف عملية الدفع مطلوب للتحقق."))
-
-            res = MoyasarService.verify_payment(
-                request.env,
-                payment_id=str(payment_id),
-                expected_order_id=int(order_id) if order_id else None,
-            )
-
-            if res.get("success"):
-                ctx.set_body(ResponseBuilder.success(
-                    data=res,
-                    message=_("تم التحقق من الدفع عبر ميسر وتأكيد الطلب بنجاح.")
-                ))
-            else:
-                ctx.set_body(ResponseBuilder.error(
-                    message=res.get("message") or _("فشل التحقق من عملية الدفع عبر ميسر."),
-                    code=400,
-                    data=res
-                ))
-        return ctx.response
+    # Note: /api/v1/payment/verify is handled in MoyasarController.verify_payment
+    # to avoid method name collision on BaseApiController.

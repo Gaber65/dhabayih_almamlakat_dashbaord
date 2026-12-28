@@ -171,11 +171,19 @@ class CartController(BaseApiController):
                 except ValueError:
                     size_id = None
 
+            line_id = kwargs.get("line_id") or request.params.get("line_id")
+            if line_id:
+                try:
+                    line_id = int(line_id)
+                except ValueError:
+                    line_id = None
+
             cart = CartService.remove_product(
                 request.env,
                 customer_id,
                 product_id,
                 size_id=size_id,
+                line_id=line_id,
             )
 
             ctx.set_body(
@@ -213,6 +221,7 @@ class CartController(BaseApiController):
             excluded_part_ids = vals.get("excluded_part_ids")
             notes = vals.get("notes")
             size_id = vals.get("size_id")
+            line_id = vals.get("line_id")
 
             if quantity is None:
                 raise ValidationError(_("Quantity is required."))
@@ -227,6 +236,7 @@ class CartController(BaseApiController):
                 excluded_part_ids=excluded_part_ids,
                 notes=notes,
                 size_id=size_id,
+                line_id=line_id,
             )
 
             ctx.set_body(

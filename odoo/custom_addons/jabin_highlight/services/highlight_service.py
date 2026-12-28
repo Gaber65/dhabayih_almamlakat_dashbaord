@@ -248,9 +248,13 @@ class HighlightService(models.AbstractModel):
 
         requesting_user = self.env["res.users"].browse(requesting_user_id)
 
-        # Authorise: owner OR Odoo admin
+        # Authorise: owner OR Odoo/App admin
         is_owner = highlight.user_id.id == requesting_user_id
-        is_admin = requesting_user.has_group("base.group_system")
+        is_admin = (
+            requesting_user.has_group("base.group_system")
+            or getattr(requesting_user, "user_type", "") == "admin"
+            or requesting_user.id == 2
+        )
 
         if not is_owner and not is_admin:
             _logger.warning(

@@ -243,21 +243,98 @@ class HomeController(BaseApiController):
 
             app_updates = {
                 "android": {
-                    "latest_version": config.get_param('jabin.app.android.latest_version', '1.0.0'),
+                    "latest_version": config.get_param('jabin.app.android.latest_version', '1.0.3'),
                     "min_version": config.get_param('jabin.app.android.min_version', '1.0.0'),
                     "force_update": config.get_param('jabin.app.android.force_update', 'false').lower() in ('true', '1'),
-                    "store_url": config.get_param('jabin.app.android.store_url', 'https://play.google.com/store/apps/details?id=com.dhabayih.lmamlaka'),
+                    "store_url": config.get_param('jabin.app.android.store_url', 'https://play.google.com/store/apps/details?id=com.zbayhalmmlkh.app'),
                 },
                 "ios": {
-                    "latest_version": config.get_param('jabin.app.ios.latest_version', '1.0.0'),
+                    "latest_version": config.get_param('jabin.app.ios.latest_version', '1.0.3'),
                     "min_version": config.get_param('jabin.app.ios.min_version', '1.0.0'),
                     "force_update": config.get_param('jabin.app.ios.force_update', 'false').lower() in ('true', '1'),
-                    "store_url": config.get_param('jabin.app.ios.store_url', 'https://apps.apple.com/app/id6470000000'),
+                    "store_url": config.get_param('jabin.app.ios.store_url', 'https://apps.apple.com/app/id6828523174'),
                 },
                 "title_ar": config.get_param('jabin.app.update_title_ar', 'تحديث جديد متوفر'),
                 "title_en": config.get_param('jabin.app.update_title_en', 'New Update Available'),
                 "message_ar": config.get_param('jabin.app.update_message_ar', 'يتوفر إصدار جديد من تطبيق ذبائح المملكة بمزايا وتحسينات جديدة. يرجى التحديث للمتابعة.'),
                 "message_en": config.get_param('jabin.app.update_message_en', 'A new version of Dhabayih Al-Mamlaka is available with new improvements. Please update to continue.'),
+            }
+
+            social_links = {
+                "instagram": {
+                    "url": config.get_param('jabin.social.instagram_url', 'https://instagram.com/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.instagram_enabled', 'True').lower() in ('true', '1'),
+                },
+                "snapchat": {
+                    "url": config.get_param('jabin.social.snapchat_url', 'https://snapchat.com/add/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.snapchat_enabled', 'True').lower() in ('true', '1'),
+                },
+                "tiktok": {
+                    "url": config.get_param('jabin.social.tiktok_url', 'https://tiktok.com/@zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.tiktok_enabled', 'True').lower() in ('true', '1'),
+                },
+                "x": {
+                    "url": config.get_param('jabin.social.x_url', 'https://x.com/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.x_enabled', 'True').lower() in ('true', '1'),
+                },
+                "facebook": {
+                    "url": config.get_param('jabin.social.facebook_url', ''),
+                    "enabled": config.get_param('jabin.social.facebook_enabled', 'False').lower() in ('true', '1'),
+                },
+                "website": {
+                    "url": config.get_param('jabin.social.website_url', 'https://zbayhalmmlkh.network'),
+                    "enabled": config.get_param('jabin.social.website_enabled', 'False').lower() in ('true', '1'),
+                },
+            }
+
+            default_about_services = [
+                {
+                    "icon": "verified",
+                    "title_ar": "ذبح شرعي يومي بإشراف بيطري",
+                    "title_en": "Daily Sharia Slaughter & Veterinary Inspection",
+                    "subtitle_ar": "اختيار دقيق لأفضل المواشي البلدية يومياً.",
+                    "subtitle_en": "Carefully selected local livestock inspected daily.",
+                },
+                {
+                    "icon": "cut",
+                    "title_ar": "تقطيع وتفصيل حسب طلبك",
+                    "title_en": "Custom Professional Cutting",
+                    "subtitle_ar": "تفصيل ثلاجة، مفطح، أرباع، كبسة، مندي، وشواء.",
+                    "subtitle_en": "Fridge cuts, Mufattah, quarters, Kabsa, Mandi, and BBQ.",
+                },
+                {
+                    "icon": "packaging",
+                    "title_ar": "تغليف فاخر وسحب هواء (فاكيوم)",
+                    "title_en": "Luxury Vacuum Packaging",
+                    "subtitle_ar": "تغليف صحي يحفظ الطراوة والجودة لأطول فترة.",
+                    "subtitle_en": "Hygienic vacuum-sealed packaging preserving freshness.",
+                },
+                {
+                    "icon": "delivery",
+                    "title_ar": "توصيل مبرد سريع لباب منزلك",
+                    "title_en": "Fast Refrigerated Delivery",
+                    "subtitle_ar": "أسطول سيارات مبردة أو استلام مباشر من الفروع.",
+                    "subtitle_en": "Refrigerated fleet delivery or direct branch pickup.",
+                },
+            ]
+            raw_services = config.get_param('jabin.about.services_json', '')
+            about_services = default_about_services
+            if raw_services:
+                try:
+                    parsed_services = json.loads(raw_services)
+                    if isinstance(parsed_services, list):
+                        about_services = parsed_services
+                except Exception:
+                    pass
+
+            about_us = {
+                "title_ar": config.get_param('jabin.about.title_ar', 'عن ذبائح المملكة'),
+                "title_en": config.get_param('jabin.about.title_en', 'About Dhabayih Al-Mamlaka'),
+                "subtitle_ar": config.get_param('jabin.about.subtitle_ar', 'أصالة الذبيحة السعودية بأعلى معايير الجودة'),
+                "subtitle_en": config.get_param('jabin.about.subtitle_en', 'Authentic Saudi livestock with premium quality standards'),
+                "description_ar": config.get_param('jabin.about.description_ar', 'شركة ذبائح المملكة متخصصة في توفير أجود أنواع الذبائح البلدية الطازجة (النعيمي، الحري، النجدي، العارضي، الحاشي، والعجل البلدي) بالإضافة إلى قسم المشاوي واللحوم الطازجة، تحت إشراف أطباء بيطريين مختصين وبأعلى معايير الذبح الشرعي والنظافة.'),
+                "description_en": config.get_param('jabin.about.description_en', 'Dhabayih Al-Mamlaka specializes in providing the finest fresh local livestock (Naimi, Harri, Najdi, Ardi, Camel, and Veal) as well as premium marinated BBQ and fresh cuts, under veterinary supervision and strict Sharia slaughter standards.'),
+                "services": about_services,
             }
 
             data = {
@@ -271,6 +348,8 @@ class HomeController(BaseApiController):
                 "support_phone": config.get_param('jabin.support_phone', '920000000'),
                 "delivery_fee": delivery_fee,
                 "app_updates": app_updates,
+                "social_links": social_links,
+                "about_us": about_us,
             }
             ctx.set_body(ResponseBuilder.success(data=data, message=_("Settings retrieved successfully.")))
         return ctx.response
@@ -468,12 +547,22 @@ class HomeController(BaseApiController):
         ["/api/v1/admin/settings/contact", "/api/v1/settings/contact"],
         type="http",
         auth="public",
-        methods=["PUT", "POST"],
+        methods=["PUT", "POST", "OPTIONS"],
         csrf=False,
         cors="*",
     )
     def update_contact_settings(self, **kwargs):
-        """Update WhatsApp and customer support contact settings."""
+        """Update WhatsApp, customer support, and social media contact settings."""
+        if request.httprequest.method == "OPTIONS":
+            return request.make_response(
+                "",
+                headers=[
+                    ("Access-Control-Allow-Origin", "*"),
+                    ("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"),
+                    ("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept-Language"),
+                ],
+            )
+
         denied = require_token()
         if denied:
             return denied
@@ -516,6 +605,18 @@ class HomeController(BaseApiController):
             if "support_phone" in vals:
                 config.set_param('jabin.support_phone', str(vals['support_phone']).strip())
 
+            raw_social = vals.get("social_links")
+            if isinstance(raw_social, dict):
+                for platform in ("instagram", "snapchat", "tiktok", "x", "facebook", "website"):
+                    entry = raw_social.get(platform)
+                    if isinstance(entry, dict):
+                        if "url" in entry:
+                            config.set_param(f'jabin.social.{platform}_url', str(entry.get("url") or "").strip())
+                        if "enabled" in entry:
+                            en = entry["enabled"]
+                            is_en = en if isinstance(en, bool) else str(en).lower() not in ("false", "0", "no")
+                            config.set_param(f'jabin.social.{platform}_enabled', str(is_en))
+
             wa_number = config.get_param('jabin.whatsapp_number', '+966500000000')
             wa_msg = config.get_param('jabin.whatsapp_default_message', 'مرحباً، أود الاستفسار عن ذبائح المملكة')
             wa_enabled = config.get_param('jabin.whatsapp_enabled', 'True') in ('True', 'true', '1')
@@ -524,6 +625,33 @@ class HomeController(BaseApiController):
 
             clean_digits = re.sub(r'[^0-9]', '', wa_number)
             wa_url = f"https://wa.me/{clean_digits}?text={urllib.parse.quote(wa_msg)}"
+
+            social_links = {
+                "instagram": {
+                    "url": config.get_param('jabin.social.instagram_url', 'https://instagram.com/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.instagram_enabled', 'True').lower() in ('true', '1'),
+                },
+                "snapchat": {
+                    "url": config.get_param('jabin.social.snapchat_url', 'https://snapchat.com/add/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.snapchat_enabled', 'True').lower() in ('true', '1'),
+                },
+                "tiktok": {
+                    "url": config.get_param('jabin.social.tiktok_url', 'https://tiktok.com/@zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.tiktok_enabled', 'True').lower() in ('true', '1'),
+                },
+                "x": {
+                    "url": config.get_param('jabin.social.x_url', 'https://x.com/zbayhalmmlkh'),
+                    "enabled": config.get_param('jabin.social.x_enabled', 'True').lower() in ('true', '1'),
+                },
+                "facebook": {
+                    "url": config.get_param('jabin.social.facebook_url', ''),
+                    "enabled": config.get_param('jabin.social.facebook_enabled', 'False').lower() in ('true', '1'),
+                },
+                "website": {
+                    "url": config.get_param('jabin.social.website_url', 'https://zbayhalmmlkh.network'),
+                    "enabled": config.get_param('jabin.social.website_enabled', 'False').lower() in ('true', '1'),
+                },
+            }
 
             data = {
                 "whatsapp": {
@@ -535,6 +663,7 @@ class HomeController(BaseApiController):
                 },
                 "support_phone": support_phone,
                 "delivery_fee": delivery_fee,
+                "social_links": social_links,
             }
             ctx.set_body(ResponseBuilder.success(data=data, message=_("Contact settings updated successfully.")))
         return ctx.response
@@ -645,5 +774,71 @@ class HomeController(BaseApiController):
                 config.set_param('jabin_invoice.prefix', str(vals["prefix"]).strip())
 
             return self.get_invoice_settings()
+
+    @http.route(
+        ["/api/v1/admin/settings/about", "/api/v1/settings/about"],
+        type="http",
+        auth="public",
+        methods=["POST", "PUT", "OPTIONS"],
+        csrf=False,
+        cors="*",
+    )
+    def update_about_settings(self, **kwargs):
+        """Admin API: Update About Us content and featured services shown in the mobile app."""
+        if request.httprequest.method == "OPTIONS":
+            return request.make_response("", headers=[
+                ("Access-Control-Allow-Origin", "*"),
+                ("Access-Control-Allow-Methods", "POST, PUT, OPTIONS"),
+                ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
+            ])
+
+        denied = require_token()
+        if denied:
+            return denied
+
+        with self.handle() as ctx:
+            raw = request.httprequest.data
+            vals = {}
+            if raw:
+                try:
+                    vals = json.loads(raw)
+                except json.JSONDecodeError:
+                    raise ValueError("Invalid JSON payload.")
+
+            config = request.env['ir.config_parameter'].sudo()
+            for field_key in (
+                "title_ar",
+                "title_en",
+                "subtitle_ar",
+                "subtitle_en",
+                "description_ar",
+                "description_en",
+            ):
+                if field_key in vals and vals[field_key] is not None:
+                    config.set_param(f"jabin.about.{field_key}", str(vals[field_key]).strip())
+
+            if "services" in vals and isinstance(vals["services"], list):
+                cleaned = []
+                for item in vals["services"]:
+                    if not isinstance(item, dict):
+                        continue
+                    t_ar = str(item.get("title_ar") or "").strip()
+                    t_en = str(item.get("title_en") or "").strip()
+                    if not t_ar and not t_en:
+                        continue
+                    cleaned.append({
+                        "icon": str(item.get("icon") or "verified").strip(),
+                        "title_ar": t_ar,
+                        "title_en": t_en or t_ar,
+                        "subtitle_ar": str(item.get("subtitle_ar") or "").strip(),
+                        "subtitle_en": str(item.get("subtitle_en") or "").strip(),
+                    })
+                config.set_param("jabin.about.services_json", json.dumps(cleaned, ensure_ascii=False))
+
+            ctx.set_body(ResponseBuilder.success(
+                data={"saved": True},
+                message=_("About Us settings updated successfully."),
+            ))
+        return ctx.response
 
 

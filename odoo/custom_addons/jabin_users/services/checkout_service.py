@@ -69,7 +69,9 @@ class CheckoutService:
         redeem_points=None,
         slaughter_date: str = None,
         slaughter_time: str = None,
+        contact_phone: str = None,
     ):
+        import re
         user = env["res.users"].sudo().browse(customer_id)
         if not user.exists():
             raise ValidationError(_("User not found."))
@@ -170,13 +172,68 @@ class CheckoutService:
                 raise ValidationError(_("طريقة الدفع المختارة غير متاحة."))
             if payment_method.code == "myfatoorah" or payment_method.provider == "myfatoorah":
                 raise ValidationError(_("بوابة ماي فاتورة غير مفعلة، يرجى الدفع عبر بوابة ميسر المعتمدة."))
-            ALLOWED_PROVIDERS = ("moyasar", "manual")
-            ALLOWED_CODES = ("moyasar", "cod", "card", "mada", "apple_pay", "applepay", "stc_pay")
+            ALLOWED_PROVIDERS = ("moyasar", "manual", "wallet")
+            ALLOWED_CODES = ("moyasar", "cod", "wallet", "card", "mada", "apple_pay", "applepay", "stc_pay")
             if payment_method.provider not in ALLOWED_PROVIDERS and payment_method.code not in ALLOWED_CODES:
-                raise ValidationError(_("طريقة الدفع غير معتمدة. يرجى اختيار الدفع الإلكتروني عبر ميسر أو الدفع عند الاستلام."))
+                raise ValidationError(_("طريقة الدفع غير معتمدة. يرجى اختيار الدفع الإلكتروني عبر ميسر أو المحفظة أو الدفع عند الاستلام."))
 
-        # Determine initial state: COD orders automatically move to confirmed
-        initial_state = "confirmed" if (payment_method and payment_method.code == "cod") else "pending_payment"
+        # Validate mandatory contact phone number (especially for Email/Gmail users or store pickup)
+        resolved_phone = (
+            (str(contact_phone).strip() if contact_phone else "")
+            or (str(getattr(user, "phone", "") or "").strip())
+            or (str(getattr(user, "mobile", "") or "").strip())
+            or (str(getattr(address_obj, "phone", "") or "").strip() if address_obj else "")
+        )
+        digits_only = re.sub(r"[^0-9]", "", resolved_phone)
+        if len(digits_only) < 8:
+            raise ValidationError(_("يرجى إدخال رقم جوال صحيح للتواصل قبل تأكيد الطلب."))
+
+        # Persist contact phone onto user profile if they registered via email without a phone
+        if not (getattr(user, "phone", "") or "").strip():
+            try:
+                user.sudo().write({"phone": resolved_phone})
+            except Exception:
+                pass
+
+        # Pre-validate Wallet balance BEFORE creating order or deducting loyalty points
+        # so a failed checkout never leaves an unpaid order or triggers false push notifications.
+        if payment_method and payment_method.code == "wallet":
+            wallet_bal = float(getattr(user, "wallet_balance", 0.0) or 0.0)
+            est_subtotal = round(float(cart.subtotal or 0.0), 2)
+            est_loyalty_disc = 0.0
+            if redeem_points is not None and redeem_points is not False and str(redeem_points).lower() not in ("false", "0", "", "none"):
+                try:
+                    from odoo.addons.jabin_dashboard.services.loyalty_service import LoyaltyService
+                    ls_cfg = LoyaltyService.get_settings(env)
+                    u_pts = int(user.loyalty_points or 0)
+                    if u_pts >= ls_cfg["min_redemption"] and ls_cfg["redemption_rate"] > 0:
+                        est_loyalty_disc = min(est_subtotal, round(u_pts / ls_cfg["redemption_rate"], 2))
+                except Exception:
+                    pass
+            est_coupon_disc = 0.0
+            if coupon_code and str(coupon_code).strip():
+                try:
+                    c_obj = env["jabin.coupon"].sudo().search([("code", "=", str(coupon_code).strip().upper()), ("active", "=", True)], limit=1)
+                    if c_obj:
+                        if c_obj.discount_type == "percentage":
+                            est_coupon_disc = round(est_subtotal * (float(c_obj.discount_value or 0.0) / 100.0), 2)
+                            if getattr(c_obj, "maximum_discount", 0.0):
+                                est_coupon_disc = min(est_coupon_disc, float(c_obj.maximum_discount))
+                        else:
+                            est_coupon_disc = min(est_subtotal, float(c_obj.discount_value or 0.0))
+                except Exception:
+                    pass
+            est_needed = round(max(0.0, est_subtotal - est_coupon_disc - est_loyalty_disc), 2)
+            if est_needed > 0 and wallet_bal < est_needed:
+                raise ValidationError(
+                    _("رصيد المحفظة غير كافٍ لإتمام الطلب (المتاح: %(bal).2f ر.س، المطلوب: %(tot).2f ر.س). يرجى شحن المحفظة أو اختيار وسيلة دفع أخرى.") % {
+                        "bal": wallet_bal,
+                        "tot": est_needed,
+                    }
+                )
+
+        # Determine initial state: COD & Wallet orders confirm immediately
+        initial_state = "confirmed" if (payment_method and payment_method.code in ("cod", "wallet")) else "pending_payment"
 
         # Delivery fee is 0.0 (removed from customer invoices and checkout total per business rule)
         delivery_fee = 0.0
@@ -209,7 +266,8 @@ class CheckoutService:
             pkg_name = "، ".join(pkgs.mapped("name")) if pkgs else False
             pkg_price = sum(float(getattr(p, "extra_price", 0.0) or 0.0) for p in pkgs)
 
-            line_name = f"{line.product_id.name} ({size_name})" if size_name else line.product_id.name
+            ar_prod_name = line.product_id.with_context(lang="ar_001").name or line.product_id.name
+            line_name = f"{ar_prod_name} ({size_name})" if size_name else ar_prod_name
             line_vals = {
                 "order_id": order.id,
                 "product_id": line.product_id.id,
@@ -285,6 +343,25 @@ class CheckoutService:
 
         order._compute_totals()
 
+        # Handle Wallet Payment deduction if selected (strictly uses dedicated wallet_balance)
+        is_wallet_payment = bool(payment_method and payment_method.code == "wallet")
+        if is_wallet_payment and float(order.total or 0.0) > 0.0:
+            current_balance = float(getattr(user, "wallet_balance", 0.0) or 0.0)
+            required_total = round(float(order.total or 0.0), 2)
+            if current_balance < required_total:
+                raise ValidationError(
+                    _("رصيد المحفظة غير كافٍ لإتمام الطلب (المتاح: %(bal).2f ر.س، المطلوب: %(tot).2f ر.س). يرجى شحن المحفظة أو اختيار وسيلة دفع أخرى.") % {
+                        "bal": current_balance,
+                        "tot": required_total,
+                    }
+                )
+            new_balance = round(current_balance - required_total, 2)
+            user.sudo().write({"wallet_balance": new_balance})
+            order.sudo().write({
+                "state": "confirmed",
+                "payment_status": "paid",
+            })
+
         # If order is fully covered by loyalty points / coupon (total <= 0), confirm & mark paid immediately
         if float(order.total or 0.0) <= 0.0:
             order.sudo().write({
@@ -296,8 +373,8 @@ class CheckoutService:
         is_online = bool(
             float(order.total or 0.0) > 0.0
             and order.payment_method_id
-            and order.payment_method_id.code != "cod"
-            and order.payment_method_id.provider not in ("manual", "bank_transfer", False)
+            and order.payment_method_id.code not in ("cod", "wallet")
+            and order.payment_method_id.provider not in ("manual", "wallet", "bank_transfer", False)
         )
 
         # Cancel any previous abandoned pending_payment orders for this customer so they don't linger

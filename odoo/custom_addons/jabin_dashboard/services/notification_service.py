@@ -50,6 +50,16 @@ class NotificationService(models.AbstractModel):
             vals['fcm_token'] = fcm_token
             device = env['jabin.device'].sudo().create(vals)
 
+        # Deactivate older active tokens for the same user & device_type to prevent duplicate push notifications
+        older_devices = env['jabin.device'].sudo().search([
+            ('user_id', '=', customer.id),
+            ('device_type', '=', vals['device_type']),
+            ('is_active', '=', True),
+            ('id', '!=', device.id),
+        ])
+        if older_devices:
+            older_devices.sudo().write({'is_active': False})
+
         _logger.info(f"Registered device ID {device.id} for user ID {customer.id}")
         return device
 
@@ -165,7 +175,11 @@ class NotificationService(models.AbstractModel):
             _logger.info(f"User ID {customer.id} has no active FCM devices. Notification saved in history as pending.")
             return notif
 
-        tokens = active_devices.mapped('fcm_token')
+        tokens = list(dict.fromkeys([t for t in active_devices.mapped('fcm_token') if t]))
+        if not tokens:
+            return notif
+
+        full_data['notification_id'] = str(notif.id)
 
         if len(tokens) == 1:
             success = env['jabin.firebase.service'].send(
@@ -324,9 +338,10 @@ class NotificationService(models.AbstractModel):
             full_data['deep_link'] = deep_link
 
         # Record broadcast in notification history
+        notif_id = None
         try:
             with env.cr.savepoint():
-                env['jabin.notification'].sudo().create({
+                notif_rec = env['jabin.notification'].sudo().create({
                     'title': title,
                     'body': body,
                     'notification_type': notification_type or 'system',
@@ -335,8 +350,12 @@ class NotificationService(models.AbstractModel):
                     'user_id': False,
                     'image_url': image_url or '',
                 })
+                notif_id = notif_rec.id
         except Exception as e:
             _logger.warning("Failed to record broadcast in history: %s", e)
+
+        if notif_id:
+            full_data['notification_id'] = str(notif_id)
 
         topic_name = 'all'
         if topic_or_all and topic_or_all.startswith('topic:'):
@@ -344,7 +363,22 @@ class NotificationService(models.AbstractModel):
         elif topic_or_all and topic_or_all != 'all':
             topic_name = topic_or_all
 
-        # 1. Send to FCM topic
+        # Deduplicated active device tokens (avoid sending BOTH topic + multicast to the same phone)
+        devices = env['jabin.device'].sudo().search([('is_active', '=', True)])
+        tokens = list(dict.fromkeys([d.fcm_token for d in devices if d.fcm_token]))
+
+        if topic_name == 'all' and tokens:
+            result = env['jabin.firebase.service'].send_multicast(
+                env=env,
+                tokens=tokens,
+                title=title,
+                body=body,
+                data=full_data,
+                image_url=image_url
+            )
+            return result or True
+
+        # Specific topic or fallback when no individual tokens are registered
         topic_result = env['jabin.firebase.service'].send_topic(
             env=env,
             topic=topic_name,
@@ -353,20 +387,6 @@ class NotificationService(models.AbstractModel):
             data=full_data,
             image_url=image_url
         )
-
-        # 2. Also multicast to all registered active devices
-        devices = env['jabin.device'].sudo().search([('is_active', '=', True)])
-        tokens = [d.fcm_token for d in devices if d.fcm_token]
-        if tokens:
-            env['jabin.firebase.service'].send_multicast(
-                env=env,
-                tokens=tokens,
-                title=title,
-                body=body,
-                data=full_data,
-                image_url=image_url
-            )
-
         return topic_result or True
 
     # --- Business Event Notifications ---
@@ -434,13 +454,13 @@ class NotificationService(models.AbstractModel):
     def send_order_status_changed(self, env, order, new_state: str):
         """Notification triggered when an order changes status."""
         status_map = {
-            'confirmed': (_("Order Confirmed"), _("Your order #%s has been confirmed by restaurant/store.") % order.name),
-            'preparing': (_("Order Preparing"), _("Your order #%s is now being prepared.") % order.name),
-            'ready_pickup': (_("Order Ready"), _("Your order #%s is ready for pickup!") % order.name),
-            'out_delivery': (_("Out for Delivery"), _("Your order #%s is out for delivery with our driver.") % order.name),
-            'delivered': (_("Order Delivered"), _("Your order #%s has been delivered. Enjoy! ") % order.name),
-            'cancelled': (_("Order Cancelled"), _("Your order #%s has been cancelled.") % order.name),
-            'refunded': (_("Order Refunded"), _("Your order #%s has been refunded.") % order.name),
+            'confirmed': (_("تم تأكيد الطلب"), _("تم تأكيد طلبك رقم #%s بنجاح وجارٍ متابعته.") % order.name),
+            'preparing': (_("جارٍ تجهيز الطلب"), _("طلبك رقم #%s قيد التجهيز والذبح والتقطيع الآن.") % order.name),
+            'ready_pickup': (_("الطلب جاهز للاستلام"), _("طلبك رقم #%s جاهز للاستلام من الفرع الآن.") % order.name),
+            'out_delivery': (_("الطلب في طريقه إليك"), _("خرج طلبك رقم #%s مع المندوب المبرد للتوصيل.") % order.name),
+            'delivered': (_("تم توصيل الطلب بنجاح"), _("تم تسليم طلبك رقم #%s بنجاح. بالعافية!") % order.name),
+            'cancelled': (_("تم إلغاء الطلب"), _("تم إلغاء طلبك رقم #%s.") % order.name),
+            'refunded': (_("تم استرجاع مبلغ الطلب"), _("تم استرجاع مبلغ طلبك رقم #%s بنجاح.") % order.name),
         }
 
         if new_state not in status_map:
@@ -448,7 +468,7 @@ class NotificationService(models.AbstractModel):
 
         title, body = status_map[new_state]
         deep_link = f"jabin://orders/{order.id}"
-        data = {'order_id': order.id, 'status': new_state}
+        data = {'order_id': str(order.id), 'status': new_state}
 
         # Customer Notification
         self.send_to_user(
@@ -464,8 +484,9 @@ class NotificationService(models.AbstractModel):
 
         # Admin Alerts for Cancelled / Refunded
         if new_state in ('cancelled', 'refunded'):
-            admin_title = _("Order %s") % new_state.capitalize()
-            admin_body = _("Order #%s for customer %s is now %s.") % (order.name, order.customer_id.name, new_state)
+            state_ar = "ملغي" if new_state == "cancelled" else "مسترجع"
+            admin_title = _("تحديث حالة طلب (%s)") % state_ar
+            admin_body = _("الطلب رقم #%s للعميل %s أصبح %s.") % (order.name, order.customer_id.name, state_ar)
             self.send_to_admins(
                 env=env,
                 title=admin_title,
@@ -479,40 +500,40 @@ class NotificationService(models.AbstractModel):
     @api.model
     def send_new_offer(self, env, offer_title: str, offer_desc: str, deep_link: Optional[str] = None):
         """Broadcast new promotion offer notification."""
-        title = offer_title or _("Special Offer!")
-        body = offer_desc or _("Check out our new offer on Jabin!")
+        title = offer_title or _("عرض خاص جديد!")
+        body = offer_desc or _("اكتشف أحدث العروض الحصرية من ذبائح المملكة.")
         link = deep_link or "jabin://offers"
         self.broadcast(env, topic_or_all='topic:offers', title=title, body=body, notification_type='offer', deep_link=link)
 
     @api.model
     def send_new_banner(self, env, banner):
         """Notification for new banner promo."""
-        title = getattr(banner, 'name', None) or getattr(banner, 'title', None) or _("New Highlight!")
-        body = getattr(banner, 'description', None) or _("Check out what's new on Jabin today.")
+        title = getattr(banner, 'name', None) or getattr(banner, 'title', None) or _("جديد ذبائح المملكة!")
+        body = getattr(banner, 'description', None) or _("تصفح أحدث العروض والمنتجات الطازجة اليوم.")
         deep_link = f"jabin://banners/{banner.id}" if hasattr(banner, 'id') else "jabin://home"
         self.broadcast(env, topic_or_all='topic:all', title=title, body=body, notification_type='banner', deep_link=deep_link)
 
     @api.model
     def send_new_product(self, env, product):
         """Notification for newly arrived product."""
-        title = _("New Product Arrived!")
-        body = _("Explore our new item: %s.") % (product.display_name if hasattr(product, 'display_name') else product.name)
+        title = _("منتج جديد متوفر الآن!")
+        body = _("اكتشف منتجنا الجديد: %s.") % (product.display_name if hasattr(product, 'display_name') else product.name)
         deep_link = f"jabin://products/{product.id}"
         self.broadcast(env, topic_or_all='topic:all', title=title, body=body, notification_type='product', deep_link=deep_link)
 
     @api.model
     def send_new_category(self, env, category):
         """Notification for new category."""
-        title = _("New Category Added!")
-        body = _("Check out our new category: %s.") % (category.name)
+        title = _("قسم جديد في المتجر!")
+        body = _("تصفح قسمنا الجديد الآن: %s.") % (category.name)
         deep_link = f"jabin://categories/{category.id}" if hasattr(category, 'id') else "jabin://home"
         self.broadcast(env, topic_or_all='topic:all', title=title, body=body, notification_type='category', deep_link=deep_link)
 
     @api.model
     def send_coupon(self, env, coupon, customer_id: Optional[int] = None):
         """Notification for coupon availability."""
-        title = _("Discount Coupon Available! 🎉")
-        body = _("Use promo code '%s' to get discounts on your next order!") % coupon.code
+        title = _("كود خصم جديد متاح لك!")
+        body = _("استخدم كود الخصم '%s' للحصول على خصم فوري في طلبك القادم.") % coupon.code
         deep_link = f"jabin://coupons/{coupon.code}"
 
         if customer_id:
@@ -524,11 +545,11 @@ class NotificationService(models.AbstractModel):
     def send_loyalty_points(self, env, customer_id: int, points: int, action_type: str = 'earn'):
         """Notification for loyalty points changes."""
         if action_type == 'earn':
-            title = _("Loyalty Points Earned!")
-            body = _("You have earned %s loyalty points on your recent purchase!") % points
+            title = _("تمت إضافة نقاط ولاء!")
+            body = _("مبروك! حصلت على %s نقطة ولاء من طلبك الأخير.") % points
         else:
-            title = _("Loyalty Points Redeemed")
-            body = _("You redeemed %s loyalty points for a discount.") % points
+            title = _("تم استبدال نقاط الولاء")
+            body = _("تم استبدال %s نقطة ولاء للحصول على خصم مباشر على طلبك.") % points
 
         deep_link = "jabin://loyalty"
         self.send_to_user(

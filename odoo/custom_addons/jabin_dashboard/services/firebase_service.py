@@ -54,9 +54,9 @@ class FirebaseService(models.AbstractModel):
 
     SOUND_IOS = 'notification_sound.caf'
 
-    DEFAULT_CHANNEL_ID = 'high_importance_channel_v2'
+    DEFAULT_CHANNEL_ID = 'high_importance_channel_v3'
 
-    ADMIN_CHANNEL_ID = 'admin_orders_channel_v2'
+    ADMIN_CHANNEL_ID = 'admin_orders_channel_v3'
 
 
 

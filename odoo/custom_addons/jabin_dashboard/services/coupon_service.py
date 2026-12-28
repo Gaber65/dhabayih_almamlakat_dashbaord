@@ -178,21 +178,48 @@ class CouponService:
             clean_code = (code or "").strip().upper()
             coupon = env["jabin.coupon"].sudo().search([("code", "=", clean_code)], limit=1)
             if not coupon or not coupon.exists():
-                raise ValidationError(_("Coupon code '%s' not found or invalid.") % clean_code)
+                raise ValidationError(_("كود الخصم '%s' غير موجود أو غير صالح.") % clean_code)
             if not coupon.active:
-                raise ValidationError(_("Coupon code '%s' is inactive.") % clean_code)
+                raise ValidationError(_("كود الخصم '%s' غير مفعّل حالياً.") % clean_code)
             now = fields.Datetime.now()
             if coupon.start_date and now < coupon.start_date:
-                raise ValidationError(_("Coupon is not valid yet."))
+                raise ValidationError(_("كود الخصم لم يبدأ بعد."))
             if coupon.end_date and now > coupon.end_date:
-                raise ValidationError(_("Coupon has expired."))
+                raise ValidationError(_("انتهت صلاحية كود الخصم."))
             if coupon.usage_limit > 0 and coupon.used_count >= coupon.usage_limit:
-                raise ValidationError(_("Coupon usage limit has been reached."))
+                raise ValidationError(_("تم الوصول للحد الأقصى لاستخدام كود الخصم."))
+
+            cart_subtotal = 0.0
+            if customer_id:
+                active_cart = env["jabin.cart"].sudo().search([
+                    ("customer_id", "=", customer_id),
+                    ("status", "=", "active"),
+                ], limit=1)
+                if active_cart:
+                    cart_subtotal = round(float(active_cart.subtotal or 0.0), 2)
+
+            min_order = float(getattr(coupon, "minimum_order_amount", 0.0) or 0.0)
+            if min_order > 0 and cart_subtotal > 0 and cart_subtotal < min_order:
+                raise ValidationError(
+                    _("الحد الأدنى للطلب لاستخدام هذا الكوبون هو %(min).2f ر.س.") % {"min": min_order}
+                )
+
+            discount_amount = 0.0
+            if cart_subtotal > 0:
+                if coupon.discount_type == "percentage":
+                    discount_amount = round(cart_subtotal * (float(coupon.discount_value or 0.0) / 100.0), 2)
+                    max_disc = float(getattr(coupon, "maximum_discount", 0.0) or 0.0)
+                    if max_disc > 0:
+                        discount_amount = min(discount_amount, max_disc)
+                else:
+                    discount_amount = round(min(float(coupon.discount_value or 0.0), cart_subtotal), 2)
+
+            total_after = round(max(0.0, cart_subtotal - discount_amount), 2)
 
             return {
                 "order_id": None,
                 "order_number": None,
-                "subtotal": 0.0,
+                "subtotal": cart_subtotal,
                 "coupon": {
                     "id": coupon.id,
                     "code": coupon.code,
@@ -202,11 +229,11 @@ class CouponService:
                     "maximum_discount": coupon.maximum_discount,
                     "minimum_order_amount": coupon.minimum_order_amount,
                 },
-                "discount_amount": 0.0,
-                "total_after_discount": 0.0,
+                "discount_amount": discount_amount,
+                "total_after_discount": total_after,
                 "tax_amount": 0.0,
-                "grand_total": 0.0,
-                "message": _("Coupon applied successfully"),
+                "grand_total": total_after,
+                "message": _("تم تطبيق كود الخصم بنجاح"),
             }
 
         if customer_id and order.customer_id.id != customer_id:

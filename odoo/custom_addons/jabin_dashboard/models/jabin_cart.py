@@ -202,8 +202,18 @@ class JabinCart(models.Model):
         resolved_size_id = size_obj.id if size_obj else False
         base_price, discount = self._compute_effective_product_price(product, size_obj)
 
+        req_cut_id = int(cutting_option_id) if cutting_option_id else False
+        req_pkg_ids = sorted(int(i) for i in (packaging_ids or []))
+        req_exc_ids = sorted(int(i) for i in (excluded_part_ids or []))
+
         existing_line = self.line_ids.filtered(
-            lambda l: l.product_id.id == product_id and (l.size_id.id == resolved_size_id if resolved_size_id else not l.size_id)
+            lambda l: (
+                l.product_id.id == product_id
+                and (l.size_id.id == resolved_size_id if resolved_size_id else not l.size_id)
+                and ((l.cutting_option_id.id or False) == req_cut_id)
+                and sorted(l.packaging_ids.ids) == req_pkg_ids
+                and sorted(l.excluded_part_ids.ids) == req_exc_ids
+            )
         )[:1]
         current_qty = existing_line.quantity if existing_line else 0.0
         total_qty = current_qty + quantity
@@ -253,22 +263,24 @@ class JabinCart(models.Model):
         self.write({'updated_date': fields.Datetime.now()})
         return self
 
-    def remove_product(self, product_id, size_id=None):
-        """Remove a product from the cart."""
+    def remove_product(self, product_id, size_id=None, line_id=None):
+        """Remove a product or specific cart line from the cart."""
         self.ensure_one()
         self._check_modifiable()
-        
-        if size_id:
-            line = self.line_ids.filtered(lambda l: l.product_id.id == product_id and l.size_id.id == size_id)
+
+        if line_id:
+            line = self.line_ids.filtered(lambda l: l.id == int(line_id))
+        elif size_id:
+            line = self.line_ids.filtered(lambda l: l.product_id.id == product_id and l.size_id.id == int(size_id))
         else:
             line = self.line_ids.filtered(lambda l: l.product_id.id == product_id)
         if line:
             line.unlink()
-            
+
         self.write({'updated_date': fields.Datetime.now()})
         return self
 
-    def update_quantity(self, product_id, quantity, cutting_option_id=None, packaging_ids=None, excluded_part_ids=None, notes=None, size_id=None):
+    def update_quantity(self, product_id, quantity, cutting_option_id=None, packaging_ids=None, excluded_part_ids=None, notes=None, size_id=None, line_id=None):
         """Update product quantity and customization options in the cart."""
         self.ensure_one()
         self._check_modifiable()
@@ -293,13 +305,22 @@ class JabinCart(models.Model):
                 }
             )
 
-        size_obj = self._resolve_and_validate_size(product, size_id)
+        existing_line = self.env['jabin.cart.line']
+        if line_id:
+            existing_line = self.line_ids.filtered(lambda l: l.id == int(line_id))[:1]
+
+        effective_size_id = size_id
+        if not effective_size_id and existing_line and existing_line.size_id:
+            effective_size_id = existing_line.size_id.id
+
+        size_obj = self._resolve_and_validate_size(product, effective_size_id)
         resolved_size_id = size_obj.id if size_obj else False
         base_price, discount = self._compute_effective_product_price(product, size_obj)
 
-        existing_line = self.line_ids.filtered(
-            lambda l: l.product_id.id == product_id and (l.size_id.id == resolved_size_id if resolved_size_id else not l.size_id)
-        )[:1]
+        if not existing_line:
+            existing_line = self.line_ids.filtered(
+                lambda l: l.product_id.id == product_id and (l.size_id.id == resolved_size_id if resolved_size_id else not l.size_id)
+            )[:1]
         if not existing_line and not size_id:
             existing_line = self.line_ids.filtered(lambda l: l.product_id.id == product_id)[:1]
 
@@ -623,10 +644,25 @@ class JabinCartLine(models.Model):
         packaging_extra = sum(float(getattr(p, 'extra_price', 0.0) or 0.0) for p in self.packaging_ids)
         discounted_base_unit = round(self.price_unit * (1.0 - (self.discount_percent / 100.0)), 2)
         effective_unit_price = round(discounted_base_unit + cutting_extra + packaging_extra, 2)
+
+        name_ar = self.product_id.with_context(lang='ar_001').name or self.product_id.display_name
+        name_en = self.product_id.with_context(lang='en_US').name or self.product_id.display_name
+        req_lang = 'ar'
+        try:
+            from odoo.http import request as http_req
+            accept_lang = (http_req.httprequest.headers.get('Accept-Language') or '').lower()
+            if accept_lang.startswith('en'):
+                req_lang = 'en'
+        except Exception:
+            pass
+        localized_name = name_en if req_lang == 'en' else name_ar
+
         return {
             'id': self.id,
             'product_id': self.product_id.id,
-            'product_name': self.product_id.display_name,
+            'product_name': localized_name,
+            'product_name_ar': name_ar,
+            'product_name_en': name_en,
             'product_image_url': self._build_product_image_url(self.product_id),
             'quantity': self.quantity,
             'base_price_unit': discounted_base_unit,
